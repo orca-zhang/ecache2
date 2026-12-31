@@ -3,7 +3,7 @@
 # 🦄 ecache2
 <p align="center">
   <a href="#">
-    <img src="https://github.com/orca-zhang/ecache2/raw/master/doc/logo.svg">
+    <img src="doc/logo.png" alt="ecache2 logo" width="560">
   </a>
 </p>
 
@@ -780,3 +780,17 @@ dist.OnDel("user", "uid1") // user是池子名称，uid1是要删除的key
 请给我们一个💖star💖来支持我们，谢谢。
 
 并感谢我们所有的支持者！ 🙏
+
+## 引用 (Citation)
+
+如果您在研究或工程报告中使用了 `ecache` 或 `ecache2`，欢迎引用我们的技术论文：
+
+```bibtex
+@misc{zhang2026ecache,
+  title     = {ECache and ECache2: Minimalist Slab-Indexed Concurrent LRU-2 Caching for Low-GC Go Services},
+  author    = {Zhang, Wei},
+  year      = {2026},
+  publisher = {Zenodo},
+  url       = {https://github.com/orca-zhang/ecache2}
+}
+```

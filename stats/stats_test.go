@@ -161,3 +161,21 @@ func TestBindToExistPool(t *testing.T) {
 		return true
 	})
 }
+
+func TestBindGenericInt64(t *testing.T) {
+	lc := ecache2.NewLRUCache[int64](4, 8, 10*time.Second)
+	BindGeneric("int64_pool", lc)
+	lc.Put(100, "a")
+	lc.Put(200, "b")
+	lc.Get(100)
+	lc.Get(999)
+	lc.Del(200)
+	v, ok := Stats().Load("int64_pool")
+	if !ok {
+		t.Fatal("int64_pool not found")
+	}
+	node := v.(*StatsNode)
+	if node.Added != 2 || node.GetHit != 1 || node.GetMiss != 1 || node.DelHit != 1 {
+		t.Fatalf("unexpected int64 stats: %+v", node)
+	}
+}

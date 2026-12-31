@@ -136,3 +136,28 @@ func TestPanicClient(t *testing.T) {
 
 	time.Sleep(3 * time.Second)
 }
+
+func TestColonKeyAndBindInt64(t *testing.T) {
+	ok := true
+	Init(Take(&ok))
+
+	cs := ecache2.NewLRUCache[string](4, 16, 10*time.Second)
+	ci := ecache2.NewLRUCache[int64](4, 16, 10*time.Second)
+	cs.Put("profile:1001:v2", "alice")
+	ci.Put(42, "answer")
+
+	Bind("colon_pool", cs)
+	BindInt64("int64_dist_pool", ci)
+
+	OnDel("colon_pool", "profile:1001:v2")
+	OnDel("int64_dist_pool", "42")
+
+	time.Sleep(50 * time.Millisecond)
+
+	if _, found := cs.Get("profile:1001:v2"); found {
+		t.Fatal("colon-containing key was not deleted via dist Pub/Sub")
+	}
+	if _, found := ci.Get(42); found {
+		t.Fatal("int64 key was not deleted via BindInt64")
+	}
+}

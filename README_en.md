@@ -1,9 +1,9 @@
 [Simplified Chinese README | 简体中文说明](README.md)
 
-# 🦄 ecache
+# 🦄 ecache2
 <p align="center">
   <a href="#">
-    <img src="https://github.com/orca-zhang/ecache2/raw/master/doc/logo.svg">
+    <img src="doc/logo.png" alt="ecache2 logo" width="560">
   </a>
 </p>
 
@@ -12,7 +12,7 @@
     <img src="https://img.shields.io/badge/go%20version-%3E=1.22-brightgreen?style=flat"/>
   </a>
   <a href="https://goreportcard.com/badge/github.com/orca-zhang/ecache2" alt="goreport">
-    <img src="https://goreportcard.com/badge/github.com/orca-zhang/ecache2>
+    <img src="https://goreportcard.com/badge/github.com/orca-zhang/ecache2">
   </a>
   <a href="https://orca-zhang.semaphoreci.com/projects/ecache2" alt="buiding status">
     <img src="https://orca-zhang.semaphoreci.com/badges/ecache2.svg?style=shields">
@@ -772,3 +772,17 @@ This project exists thanks to all the people who contribute.
 Please give us a 💖 star 💖 to support us. Thank you.
 
 And thank you to all our backers! 🙏
+
+## Citation
+
+If you use `ecache` or `ecache2` in your research or engineering benchmarks, please cite:
+
+```bibtex
+@misc{zhang2026ecache,
+  title     = {ECache and ECache2: Minimalist Slab-Indexed Concurrent LRU-2 Caching for Low-GC Go Services},
+  author    = {Zhang, Wei},
+  year      = {2026},
+  publisher = {Zenodo},
+  url       = {https://github.com/orca-zhang/ecache2}
+}
+```
