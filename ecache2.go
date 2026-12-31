@@ -47,47 +47,78 @@ type Hashable interface {
 	string | int64 | int32 | int | uint64 | uint32 | uint | [2]int64 | [2]int32 | [2]int | [2]uint64 | [2]uint32 | [2]uint
 }
 
-// hashKey computes the hash for sharding based on key type
-// For string: uses XXH3-64 hash
-// For integer types: directly uses the key value
-// For [2]int64: uses XOR of both values for better distribution
-func hashKey[K Hashable](key K, mask int32) int32 {
-	switch k := any(key).(type) {
+const (
+	knuthMul1 uint64 = 0x9e3779b97f4a7c15
+	knuthMul2 uint64 = 0xbf58476d1ce4e5b9
+)
+
+// makeHasher builds a type-specialized, zero-boxing sharding function once at cache creation.
+// - string: XXH3-64 hash
+// - scalar integers: 1-cycle Knuth multiplicative hash (eliminates any(key) boxing & sequential-key shard skew)
+// - [2]T composite keys: asymmetric multiplicative XOR mix
+func makeHasher[K Hashable](mask int32) func(K) int32 {
+	var zero K
+	switch any(zero).(type) {
 	case string:
-		return int32(xxh3.HashString(k)) & mask
+		return func(key K) int32 {
+			return int32(xxh3.HashString(*(*string)(unsafe.Pointer(&key)))) & mask
+		}
 	case int64:
-		return int32(k) & mask
+		return func(key K) int32 {
+			return int32((uint64(*(*int64)(unsafe.Pointer(&key)))*knuthMul1)>>32) & mask
+		}
 	case int32:
-		return k & mask
+		return func(key K) int32 {
+			return int32((uint64(*(*int32)(unsafe.Pointer(&key)))*knuthMul1)>>32) & mask
+		}
 	case int:
-		return int32(k) & mask
+		return func(key K) int32 {
+			return int32((uint64(*(*int)(unsafe.Pointer(&key)))*knuthMul1)>>32) & mask
+		}
 	case uint64:
-		return int32(k) & mask
+		return func(key K) int32 {
+			return int32((*(*uint64)(unsafe.Pointer(&key))*knuthMul1)>>32) & mask
+		}
 	case uint32:
-		return int32(k) & mask
+		return func(key K) int32 {
+			return int32((uint64(*(*uint32)(unsafe.Pointer(&key)))*knuthMul1)>>32) & mask
+		}
 	case uint:
-		return int32(k) & mask
+		return func(key K) int32 {
+			return int32((uint64(*(*uint)(unsafe.Pointer(&key)))*knuthMul1)>>32) & mask
+		}
 	case [2]int64:
-		// Use XOR of both values for better distribution
-		return int32(k[0]^k[1]) & mask
+		return func(key K) int32 {
+			k := *(*[2]int64)(unsafe.Pointer(&key))
+			return int32(((uint64(k[0])*knuthMul1)^(uint64(k[1])*knuthMul2))>>32) & mask
+		}
 	case [2]int32:
-		// Use XOR of both values for better distribution
-		return (k[0] ^ k[1]) & mask
+		return func(key K) int32 {
+			k := *(*[2]int32)(unsafe.Pointer(&key))
+			return int32(((uint64(k[0])*knuthMul1)^(uint64(k[1])*knuthMul2))>>32) & mask
+		}
 	case [2]int:
-		// Use XOR of both values for better distribution
-		return int32(k[0]^k[1]) & mask
+		return func(key K) int32 {
+			k := *(*[2]int)(unsafe.Pointer(&key))
+			return int32(((uint64(k[0])*knuthMul1)^(uint64(k[1])*knuthMul2))>>32) & mask
+		}
 	case [2]uint64:
-		// Use XOR of both values for better distribution
-		return int32(k[0]^k[1]) & mask
+		return func(key K) int32 {
+			k := *(*[2]uint64)(unsafe.Pointer(&key))
+			return int32(((k[0]*knuthMul1)^(k[1]*knuthMul2))>>32) & mask
+		}
 	case [2]uint32:
-		// Use XOR of both values for better distribution
-		return int32(k[0]^k[1]) & mask
+		return func(key K) int32 {
+			k := *(*[2]uint32)(unsafe.Pointer(&key))
+			return int32(((uint64(k[0])*knuthMul1)^(uint64(k[1])*knuthMul2))>>32) & mask
+		}
 	case [2]uint:
-		// Use XOR of both values for better distribution
-		return int32(k[0]^k[1]) & mask
+		return func(key K) int32 {
+			k := *(*[2]uint)(unsafe.Pointer(&key))
+			return int32(((uint64(k[0])*knuthMul1)^(uint64(k[1])*knuthMul2))>>32) & mask
+		}
 	default:
-		// fallback: should not happen with Hashable constraint
-		return 0
+		return func(K) int32 { return 0 }
 	}
 }
 
@@ -195,12 +226,13 @@ type cacheMutex struct {
 
 // Cache - generic concurrent cache structure
 // For string keys: uses XXH3-64 hash for sharding
-// For integer keys: uses key value directly for sharding (no hash calculation)
+// For integer/pair keys: uses zero-boxing Knuth multiplicative hashing with cache-line-isolated shard locks
 type Cache[K Hashable] struct {
 	locks      []cacheMutex
 	insts      [][2]*cache[K] // level-0 for normal LRU, level-1 for LRU-2
 	expiration time.Duration
 	on         inspector[K]
+	hash       func(K) int32
 	mask       int32
 }
 
@@ -208,8 +240,6 @@ type Cache[K Hashable] struct {
 // `bucketCnt` is buckets that shard items to reduce lock racing
 // `capPerBkt` is length of each bucket, can store `capPerBkt * bucketCnt` count of items in Cache at most
 // optional `expiration` is item alive time (and we only use lazy eviction here), default `0` stands for permanent
-// For string keys: uses XXH3-64 hash for sharding
-// For integer keys: uses key value directly for sharding (no hash calculation)
 func NewLRUCache[K Hashable](bucketCnt, capPerBkt uint16, expiration ...time.Duration) *Cache[K] {
 	mask := maskOfNextPowOf2(bucketCnt)
 	c := &Cache[K]{
@@ -217,6 +247,7 @@ func NewLRUCache[K Hashable](bucketCnt, capPerBkt uint16, expiration ...time.Dur
 		make([][2]*cache[K], mask+1),
 		0,
 		func(int, K, *interface{}, []byte, int) {},
+		makeHasher[K](int32(mask)),
 		int32(mask),
 	}
 	for i := range c.insts {
@@ -239,7 +270,7 @@ func (c *Cache[K]) LRU2(capPerBkt uint16) *Cache[K] {
 
 // put - put a item into cache
 func (c *Cache[K]) put(key K, i *interface{}, b []byte) {
-	idx := hashKey(key, c.mask)
+	idx := c.hash(key)
 	c.locks[idx].Lock()
 	status := c.insts[idx][0].put(key, i, b, now()+int64(c.expiration), c.on)
 	c.locks[idx].Unlock()
@@ -300,7 +331,7 @@ func (c *Cache[K]) _get(key K, idx, level int32) (*node[K], int) {
 }
 
 func (c *Cache[K]) get(key K) (i *interface{}, b []byte, _ bool) {
-	idx := hashKey(key, c.mask)
+	idx := c.hash(key)
 	c.locks[idx].Lock()
 	n, s := (*node[K])(nil), 0
 	if c.insts[idx][1] == nil { // (if LRU-2 mode not support, loss is little)
@@ -309,8 +340,10 @@ func (c *Cache[K]) get(key K) (i *interface{}, b []byte, _ bool) {
 		e := int64(0)
 		if n, s, e = c.insts[idx][0].del(key); s <= 0 {
 			n, s = c._get(key, idx, 1) // re-find in level-1
+		} else if c.expiration <= 0 || now() < e {
+			c.insts[idx][1].put(key, n.v.i, n.v.b, now()+int64(c.expiration), c.on) // promote valid L0 item to L1
 		} else {
-			c.insts[idx][1].put(key, n.v.i, n.v.b, e, c.on) // find in level-0, move to level-1
+			s = 0 // expired in L0
 		}
 	}
 	if s <= 0 {
@@ -326,7 +359,7 @@ func (c *Cache[K]) get(key K) (i *interface{}, b []byte, _ bool) {
 
 // Del - delete item by key from cache
 func (c *Cache[K]) Del(key K) {
-	idx := hashKey(key, c.mask)
+	idx := c.hash(key)
 	c.locks[idx].Lock()
 	n, s, e := c.insts[idx][0].del(key)
 	if c.insts[idx][1] != nil { // (if LRU-2 mode not support, loss is little)
